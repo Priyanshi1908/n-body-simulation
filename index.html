@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>N-Body — GPU Simulation</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+
+  <!-- Main render canvas -->
+  <canvas id="canvas"></canvas>
+
+  <!-- Memory emergency stop overlay -->
+  <div id="mem-oom" class="overlay hidden">
+    <div class="overlay-card">
+      <div class="overlay-icon" style="color:#ff4466">⚠</div>
+      <h1 style="color:#ff4466">Memory Limit Exceeded</h1>
+      <p>The simulation was automatically stopped to prevent a system crash.</p>
+      <p id="mem-oom-detail" style="font-family:monospace;font-size:0.85em;color:#f6d860;margin:12px 0"></p>
+      <p class="overlay-sub">Reduce particle count (N) or lower canvas zoom, then reload.</p>
+      <button onclick="window.location.reload()"
+              style="margin-top:16px;padding:10px 28px;background:#ff4466;color:#fff;
+                     border:none;border-radius:6px;font-size:1em;cursor:pointer">
+        Reload
+      </button>
+    </div>
+  </div>
+
+  <!-- WebGPU not supported -->
+  <div id="no-webgpu" class="overlay hidden">
+    <div class="overlay-card">
+      <div class="overlay-icon">⚡</div>
+      <h1>WebGPU Required</h1>
+      <p>This simulation uses cutting-edge GPU compute shaders that require WebGPU support.</p>
+      <div class="browser-list">
+        <div class="browser-item"><span class="browser-name">Chrome / Edge</span><span class="browser-version">113+</span></div>
+        <div class="browser-item"><span class="browser-name">Safari</span><span class="browser-version">17+</span></div>
+        <div class="browser-item"><span class="browser-name">Firefox</span><span class="browser-version">Nightly (flag)</span></div>
+      </div>
+      <p class="overlay-sub">On iOS: Safari 17+ required. On Android: Chrome 113+ with Vulkan driver.</p>
+    </div>
+  </div>
+
+  <!-- Loading screen -->
+  <div id="loading" class="overlay">
+    <div class="overlay-card loading-card">
+      <div class="loader-ring"></div>
+      <h2 id="loading-text">Initializing GPU...</h2>
+      <p id="loading-sub">Compiling shaders</p>
+    </div>
+  </div>
+
+  <!-- HUD — top right -->
+  <div id="hud">
+    <div class="hud-row"><span class="hud-label">FPS</span><span class="hud-value" id="hud-fps">—</span></div>
+    <div class="hud-row"><span class="hud-label">PARTICLES</span><span class="hud-value" id="hud-n">—</span></div>
+    <div class="hud-row"><span class="hud-label">INTEGRATOR</span><span class="hud-value" id="hud-integrator">—</span></div>
+    <div class="hud-row"><span class="hud-label">GPU TIME</span><span class="hud-value" id="hud-gpu">—</span></div>
+    <div class="hud-row"><span class="hud-label">ENERGY Δ</span><span class="hud-value" id="hud-energy">—</span></div>
+    <div class="hud-row"><span class="hud-label">MEM</span><span class="hud-value" id="hud-mem">—</span></div>
+  </div>
+
+  <!-- Narrative overlay — auto-cinematic events -->
+  <div id="narrative" class="hidden">
+    <span id="narrative-text"></span>
+  </div>
+
+  <!-- Roofline toggle button -->
+  <button id="roofline-toggle" class="icon-btn" title="Toggle Roofline Chart">⬡</button>
+
+  <!-- Roofline chart canvas -->
+  <canvas id="roofline-canvas" class="hidden"></canvas>
+
+  <!-- Sound toggle -->
+  <button id="sound-toggle" class="icon-btn" title="Toggle Sound" style="bottom: 14px; right: 60px;">♪</button>
+
+  <!-- Control Panel -->
+  <div id="panel">
+    <div id="panel-header">
+      <span class="panel-title">N-BODY</span>
+      <button id="panel-toggle" class="panel-btn">‹</button>
+    </div>
+    <div id="panel-body">
+
+      <section class="panel-section">
+        <h3>SCENE</h3>
+        <div id="scene-grid">
+          <button class="scene-btn active" data-scene="galaxy">Galaxy</button>
+          <button class="scene-btn" data-scene="collision">Collision</button>
+          <button class="scene-btn" data-scene="cluster">Cluster</button>
+          <button class="scene-btn" data-scene="solar">Solar</button>
+          <button class="scene-btn" data-scene="blackhole">Black Hole</button>
+          <button class="scene-btn" data-scene="bigbang">Big Bang</button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3>PARTICLES</h3>
+        <div class="slider-row">
+          <label>N = <span id="val-n">8192</span></label>
+          <input type="range" id="slider-n" min="512" max="10240" step="512" value="8192" />
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3>PHYSICS</h3>
+        <div class="slider-row">
+          <label>G = <span id="val-g">1.0</span></label>
+          <input type="range" id="slider-g" min="0.1" max="5.0" step="0.1" value="1.0" />
+        </div>
+        <div class="slider-row">
+          <label>Softening = <span id="val-soft">2.0</span></label>
+          <input type="range" id="slider-soft" min="0.5" max="10.0" step="0.5" value="2.0" />
+        </div>
+        <div class="slider-row">
+          <label>Timestep = <span id="val-dt">0.10</span></label>
+          <input type="range" id="slider-dt" min="0.01" max="0.5" step="0.01" value="0.10" />
+        </div>
+        <div class="toggle-row">
+          <label>Yoshida 4th Order</label>
+          <input type="checkbox" id="toggle-yoshida" checked />
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3>RENDERING</h3>
+        <div class="slider-row">
+          <label>Particle Size = <span id="val-size">3.0</span></label>
+          <input type="range" id="slider-size" min="0.5" max="10.0" step="0.5" value="3.0" />
+        </div>
+        <div class="slider-row">
+          <label>Bloom = <span id="val-bloom">0.95</span></label>
+          <input type="range" id="slider-bloom" min="0.0" max="2.0" step="0.05" value="0.95" />
+        </div>
+        <div class="slider-row">
+          <label>Trails = <span id="val-trails">0.97</span></label>
+          <input type="range" id="slider-trails" min="0.80" max="0.99" step="0.01" value="0.97" />
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h3>INTERACTION</h3>
+        <div class="toggle-row">
+          <label>Auto Orbit</label>
+          <input type="checkbox" id="toggle-auto-orbit" checked />
+        </div>
+        <div class="toggle-row">
+          <label>Gyroscope Gravity</label>
+          <input type="checkbox" id="toggle-gyro" />
+        </div>
+        <div class="btn-row">
+          <button id="btn-reset" class="action-btn">Reset Scene</button>
+          <button id="btn-screenshot" class="action-btn">Screenshot</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
